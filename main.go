@@ -230,6 +230,30 @@ func envOr(key, def string) string {
 	return def
 }
 
+// Limiters holds the per-IP rate limiters used by the routes.
+type Limiters struct {
+	OTP, Verify, Login, API *IPLimiter
+}
+
+// routes wires every URL to its handler. Keeping this separate from main()
+// lets the tests build exactly the same router.
+func (a *App) routes(l Limiters) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", a.indexPage)
+
+	// registration
+	mux.HandleFunc("/register/request-otp", l.OTP.Middleware(a.requestOTP))
+	mux.HandleFunc("/register/verify", l.Verify.Middleware(a.verifyAndRegister))
+
+	// login + logged-in features
+	mux.HandleFunc("/api/login", l.Login.Middleware(a.login))
+	mux.HandleFunc("/api/logout", l.API.Middleware(a.requireAuth(a.logout)))
+	mux.HandleFunc("/api/me", l.API.Middleware(a.requireAuth(a.me)))
+	mux.HandleFunc("/api/medicines", l.API.Middleware(a.requireAuth(a.medicines)))
+	mux.HandleFunc("/api/reminders", l.API.Middleware(a.requireAuth(a.reminders)))
+	return mux
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -266,24 +290,12 @@ func main() {
 	app := &App{store: store, sms: sms, secret: secret, secureCookies: useTLS}
 
 	// ---- rate limits (per client IP) ----
-	otpLimiter := NewIPLimiter(12*time.Second, 5)    // SMS costs money: burst 5, then 1 per 12s
-	verifyLimiter := NewIPLimiter(6*time.Second, 10) // OTP guesses
-	loginLimiter := NewIPLimiter(12*time.Second, 5)  // password guessing
-	apiLimiter := NewIPLimiter(time.Second, 30)      // everything else after login
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", app.indexPage)
-
-	// registration
-	mux.HandleFunc("/register/request-otp", otpLimiter.Middleware(app.requestOTP))
-	mux.HandleFunc("/register/verify", verifyLimiter.Middleware(app.verifyAndRegister))
-
-	// login + logged-in features
-	mux.HandleFunc("/api/login", loginLimiter.Middleware(app.login))
-	mux.HandleFunc("/api/logout", apiLimiter.Middleware(app.requireAuth(app.logout)))
-	mux.HandleFunc("/api/me", apiLimiter.Middleware(app.requireAuth(app.me)))
-	mux.HandleFunc("/api/medicines", apiLimiter.Middleware(app.requireAuth(app.medicines)))
-	mux.HandleFunc("/api/reminders", apiLimiter.Middleware(app.requireAuth(app.reminders)))
+	mux := app.routes(Limiters{
+		OTP:    NewIPLimiter(12*time.Second, 5),  // SMS costs money: burst 5, then 1 per 12s
+		Verify: NewIPLimiter(6*time.Second, 10),  // OTP guesses
+		Login:  NewIPLimiter(12*time.Second, 5),  // password guessing
+		API:    NewIPLimiter(time.Second, 30),    // everything else after login
+	})
 
 	// background job that sends the SMS reminders
 	go app.runScheduler(ctx)
