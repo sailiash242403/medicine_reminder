@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Medicine Reminder</title>
+<style>
+  :root {
+    --bg: #f4f6f8; --card: #ffffff; --text: #1c2733; --muted: #66727f;
+    --primary: #2563eb; --primary-dark: #1d4ed8; --border: #d9dfe5;
+    --ok-bg: #e6f4ea; --ok: #1e6b35; --err-bg: #fdecea; --err: #a12622;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12171d; --card: #1b232c; --text: #e8edf2; --muted: #9aa6b2;
+      --primary: #3b82f6; --primary-dark: #2563eb; --border: #2f3a46;
+      --ok-bg: #16331f; --ok: #7ad394; --err-bg: #3a1b19; --err: #f09a96;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; justify-content: center; padding: 32px 16px;
+  }
+  .wrap { width: 100%; max-width: 460px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; text-align: center; }
+  .sub { color: var(--muted); text-align: center; margin: 0 0 20px; font-size: .95rem; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 20px;
+  }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .tab {
+    flex: 1; padding: 9px; border: 1px solid var(--border); background: transparent;
+    color: var(--text); border-radius: 8px; cursor: pointer; font-size: .95rem;
+  }
+  .tab.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+  label { display: block; margin-top: 12px; font-size: .88rem; color: var(--muted); }
+  input:not([type=checkbox]), select {
+    width: 100%; padding: 10px; margin-top: 4px; font-size: 1rem;
+    border: 1px solid var(--border); border-radius: 8px;
+    background: var(--bg); color: var(--text);
+  }
+  input:focus, select:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
+  button.primary {
+    width: 100%; margin-top: 16px; padding: 11px; font-size: 1rem; cursor: pointer;
+    background: var(--primary); color: #fff; border: 0; border-radius: 8px;
+  }
+  button.primary:hover { background: var(--primary-dark); }
+  button:disabled { opacity: .6; cursor: default; }
+  .hint { font-size: .8rem; color: var(--muted); margin-top: 6px; }
+  #msg { margin-top: 14px; padding: 10px 12px; border-radius: 8px; font-size: .92rem; display: none; }
+  #msg.ok  { background: var(--ok-bg);  color: var(--ok); }
+  #msg.err { background: var(--err-bg); color: var(--err); }
+  .hidden { display: none !important; }
+
+  /* dashboard */
+  .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+  .topbar .who { font-size: .9rem; color: var(--muted); word-break: break-all; }
+  button.ghost {
+    background: transparent; border: 1px solid var(--border); color: var(--text);
+    padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: .85rem;
+  }
+  .addrow { display: flex; gap: 8px; }
+  .addrow input { margin-top: 0; }
+  .addrow button { width: auto; margin-top: 0; padding: 0 18px; }
+  h2 { font-size: 1.05rem; margin: 24px 0 8px; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 10px 0; border-bottom: 1px solid var(--border);
+  }
+  li:last-child { border-bottom: 0; }
+  li span { word-break: break-word; }
+  button.link { background: none; border: 0; color: var(--err); cursor: pointer; font-size: .85rem; }
+  .empty { color: var(--muted); font-size: .92rem; padding: 8px 0; }
+  hr { border: 0; border-top: 1px solid var(--border); margin: 22px 0 0; }
+
+  /* reminders */
+  .days { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  label.chip { position: relative; display: inline-block; margin: 0; }
+  .chip input { position: absolute; opacity: 0; pointer-events: none; }
+  .chip span {
+    display: inline-block; padding: 6px 10px; border: 1px solid var(--border);
+    border-radius: 999px; font-size: .82rem; cursor: pointer; color: var(--text);
+    word-break: normal;
+  }
+  .chip input:checked + span { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .chip input:focus-visible + span { outline: 2px solid var(--primary); }
+  label.check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: .92rem; }
+  label.check input { width: auto; margin: 0; }
+  .rem-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .rem-title { font-weight: 600; }
+  .rem-meta { font-size: .82rem; color: var(--muted); }
+  .tag {
+    display: inline-block; font-size: .72rem; padding: 1px 7px; border-radius: 999px;
+    border: 1px solid var(--border); margin-left: 6px; color: var(--muted);
+  }
+
+  /* in-page reminder alerts */
+  #alerts {
+    position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+    width: min(92vw, 440px); z-index: 10; display: flex; flex-direction: column; gap: 8px;
+  }
+  .alert {
+    background: var(--primary); color: #fff; padding: 12px 14px; border-radius: 10px;
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
+    box-shadow: 0 6px 20px rgba(0,0,0,.25);
+  }
+  .alert button { background: none; border: 0; color: #fff; cursor: pointer; font-size: 1.1rem; line-height: 1; }
+</style>
+</head>
+<body>
+<div id="alerts" aria-live="assertive"></div>
+
+<div class="wrap">
+  <h1>Medicine Reminder</h1>
+  <p class="sub" id="sub">Log in or create an account</p>
+
+  <!-- ============ AUTH VIEW ============ -->
+  <div class="card" id="authView">
+    <div class="tabs">
+      <button class="tab active" id="tabLogin" type="button">Log in</button>
+      <button class="tab" id="tabRegister" type="button">Register</button>
+    </div>
+
+    <!-- Login -->
+    <form id="loginForm">
+      <label>Mobile number
+        <input id="loginMobile" type="tel" placeholder="9876543210" autocomplete="tel" required>
+      </label>
+      <label>Password
+        <input id="loginPassword" type="password" autocomplete="current-password" required>
+      </label>
+      <button class="primary" id="loginBtn" type="submit">Log in</button>
+    </form>
+
+    <!-- Register: step 1 -->
+    <form id="regStep1" class="hidden">
+      <label>Mobile number
+        <input id="regMobile" type="tel" placeholder="9876543210" autocomplete="tel" required>
+      </label>
+      <button class="primary" id="sendOtpBtn" type="submit">Send OTP</button>
+    </form>
+
+    <!-- Register: step 2 -->
+    <form id="regStep2" class="hidden">
+      <label>OTP (6 digits)
+        <input id="regOtp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required>
+      </label>
+      <label>Password
+        <input id="regPassword" type="password" autocomplete="new-password" required>
+      </label>
+      <div class="hint">8+ characters with uppercase, lowercase, a digit and a special character.</div>
+      <label>Confirm password
+        <input id="regConfirm" type="password" autocomplete="new-password" required>
+      </label>
+      <button class="primary" id="verifyBtn" type="submit">Verify &amp; Register</button>
+    </form>
+  </div>
+
+  <!-- ============ DASHBOARD VIEW ============ -->
+  <div class="card hidden" id="dashView">
+    <div class="topbar">
+      <div class="who">Logged in as <strong id="whoami"></strong></div>
+      <button class="ghost" id="logoutBtn" type="button">Log out</button>
+    </div>
+
+    <!-- Medicines -->
+    <form class="addrow" id="addForm">
+      <input id="medName" type="text" maxlength="100" placeholder="Medicine name" autocomplete="off" required>
+      <button class="primary" id="addBtn" type="submit">Add</button>
+    </form>
+
+    <h2>My medicines</h2>
+    <div class="empty" id="medEmpty">No medicines added yet.</div>
+    <ul id="medList"></ul>
+
+    <hr>
+
+    <!-- Set a reminder -->
+    <h2>Set a reminder</h2>
+    <form id="remForm">
+      <label>Medicine
+        <select id="remMedicine" required></select>
+      </label>
+      <label>Time
+        <input id="remTime" type="time" value="08:00" required>
+      </label>
+      <label>Repeat on</label>
+      <div class="days" id="remDays"></div>
+      <label>Note (optional)
+        <input id="remNote" type="text" maxlength="100" placeholder="e.g. 1 tablet after food" autocomplete="off">
+      </label>
+      <label class="check" style="margin-top:14px">
+        <input type="checkbox" id="remSms" checked> Also send me an SMS
+      </label>
+      <button class="primary" id="remBtn" type="submit">Set reminder</button>
+    </form>
+    <button class="ghost hidden" id="notifBtn" type="button" style="margin-top:12px">
+      Enable browser notifications
+    </button>
+
+    <h2>My reminders</h2>
+    <div class="empty" id="remEmpty">No reminders yet.</div>
+    <ul id="remList"></ul>
+  </div>
+
+  <div id="msg"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+let medicines = [];
+let reminders = [];
+let reminderTimer = null;
+const firedKeys = new Set();
+
+/* ---------- helpers ---------- */
+function show(text, ok) {
+  const m = $('msg');
+  m.textContent = text;
+  m.className = ok ? 'ok' : 'err';
+  m.style.display = 'block';
+}
+function clearMsg() { $('msg').style.display = 'none'; }
+
+async function api(path, method = 'GET', body) {
+  const opts = { method, headers: { 'X-Requested-With': 'fetch' } };
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  try {
+    const res = await fetch(path, opts);
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data };
+  } catch (e) {
+    return { ok: false, status: 0, data: { error: 'Cannot reach the server' } };
+  }
+}
+
+function fmt12(hhmm) {
+  const [h, m] = hhmm.split(':').map(Number);
+  return ((h % 12) || 12) + ':' + String(m).padStart(2, '0') + ' ' + (h < 12 ? 'AM' : 'PM');
+}
+
+function daysSummary(days) {
+  if (days.length === 7) return 'Every day';
+  return days.map(d => DAY_NAMES[d]).join(', ');
+}
+
+/* ---------- view switching ---------- */
+function showAuth(tab) {
+  stopReminderTimer();
+  $('dashView').classList.add('hidden');
+  $('authView').classList.remove('hidden');
+  $('sub').textContent = 'Log in or create an account';
+  setTab(tab || 'login');
+}
+
+function setTab(tab) {
+  const login = tab === 'login';
+  $('tabLogin').classList.toggle('active', login);
+  $('tabRegister').classList.toggle('active', !login);
+  $('loginForm').classList.toggle('hidden', !login);
+  $('regStep1').classList.toggle('hidden', login);
+  $('regStep2').classList.add('hidden');
+  clearMsg();
+}
+
+async function showDashboard(mobile) {
+  $('authView').classList.add('hidden');
+  $('dashView').classList.remove('hidden');
+  $('whoami').textContent = mobile;
+  $('sub').textContent = 'Keep track of your medicines';
+  updateNotifButton();
+  await loadMedicines();
+  await loadReminders();
+  startReminderTimer();
+}
+
+$('tabLogin').onclick = () => setTab('login');
+$('tabRegister').onclick = () => setTab('register');
+
+function sessionExpired() {
+  showAuth('login');
+  show('Your session has expired. Please log in again.', false);
+}
+
+/* ---------- login ---------- */
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  clearMsg();
+  $('loginBtn').disabled = true;
+  const { ok, data } = await api('/api/login', 'POST', {
+    mobile: $('loginMobile').value,
+    password: $('loginPassword').value
+  });
+  $('loginBtn').disabled = false;
+  if (!ok) { show(data.error || 'Login failed', false); return; }
+  $('loginPassword').value = '';
+  showDashboard(data.mobile);
+});
+
+/* ---------- register ---------- */
+$('regStep1').addEventListener('submit', async e => {
+  e.preventDefault();
+  clearMsg();
+  $('sendOtpBtn').disabled = true;
+  const { ok, data } = await api('/register/request-otp', 'POST', { mobile: $('regMobile').value });
+  $('sendOtpBtn').disabled = false;
+  if (!ok) { show(data.error || 'Could not send OTP', false); return; }
+  show('OTP sent. Enter it below (in development, check the server terminal).', true);
+  $('regStep2').classList.remove('hidden');
+});
+
+$('regStep2').addEventListener('submit', async e => {
+  e.preventDefault();
+  clearMsg();
+  $('verifyBtn').disabled = true;
+  const mobile = $('regMobile').value;
+  const { ok, data } = await api('/register/verify', 'POST', {
+    mobile,
+    otp: $('regOtp').value,
+    password: $('regPassword').value,
+    confirm_password: $('regConfirm').value
+  });
+  $('verifyBtn').disabled = false;
+  if (!ok) { show(data.error || 'Registration failed', false); return; }
+
+  ['regOtp', 'regPassword', 'regConfirm'].forEach(id => $(id).value = '');
+  $('loginMobile').value = mobile;
+  setTab('login');
+  show('Registration successful. Please log in.', true);
+});
+
+/* ---------- medicines ---------- */
+function renderMedicines() {
+  const ul = $('medList');
+  ul.replaceChildren();
+  $('medEmpty').classList.toggle('hidden', medicines.length > 0);
+
+  for (const m of medicines) {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = m.name;                // textContent: safe against HTML injection
+    const del = document.createElement('button');
+    del.className = 'link';
+    del.type = 'button';
+    del.textContent = 'Remove';
+    del.onclick = () => removeMedicine(m.id);
+    li.append(name, del);
+    ul.append(li);
+  }
+  renderMedicineDropdown();
+}
+
+// Fill the reminder form's dropdown from the medicines list.
+function renderMedicineDropdown() {
+  const sel = $('remMedicine');
+  const previous = sel.value;
+  sel.replaceChildren();
+
+  if (medicines.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'Add a medicine first';
+    sel.append(opt);
+    sel.disabled = true;
+    $('remBtn').disabled = true;
+    return;
+  }
+
+  sel.disabled = false;
+  $('remBtn').disabled = false;
+  for (const m of medicines) {
+    const opt = document.createElement('option');
+    opt.value = m.id;
+    opt.textContent = m.name;
+    sel.append(opt);
+  }
+  if ([...sel.options].some(o => o.value === previous)) sel.value = previous;
+}
+
+async function loadMedicines() {
+  const { ok, status, data } = await api('/api/medicines');
+  if (status === 401) return sessionExpired();
+  if (!ok) { show(data.error || 'Could not load medicines', false); return; }
+  medicines = data.medicines;
+  renderMedicines();
+}
+
+$('addForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  clearMsg();
+  const input = $('medName');
+  $('addBtn').disabled = true;
+  const { ok, status, data } = await api('/api/medicines', 'POST', { name: input.value });
+  $('addBtn').disabled = false;
+  if (status === 401) return sessionExpired();
+  if (!ok) { show(data.error || 'Could not add medicine', false); return; }
+  input.value = '';
+  input.focus();
+  loadMedicines();
+});
+
+async function removeMedicine(id) {
+  clearMsg();
+  const { ok, status, data } = await api('/api/medicines?id=' + encodeURIComponent(id), 'DELETE');
+  if (status === 401) return sessionExpired();
+  if (!ok) { show(data.error || 'Could not remove medicine', false); return; }
+  await loadMedicines();
+  await loadReminders();   // reminders for that medicine are deleted too
+}
+
+/* ---------- reminders ---------- */
+// Build the Sun..Sat chips (all selected by default = every day).
+(function buildDayChips() {
+  const box = $('remDays');
+  DAY_NAMES.forEach((name, i) => {
+    const label = document.createElement('label');
+    label.className = 'chip';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = i;
+    cb.checked = true;
+    const span = document.createElement('span');
+    span.textContent = name;
+    label.append(cb, span);
+    box.append(label);
+  });
+})();
+
+function renderReminders() {
+  const ul = $('remList');
+  ul.replaceChildren();
+  $('remEmpty').classList.toggle('hidden', reminders.length > 0);
+
+  for (const r of reminders) {
+    const li = document.createElement('li');
+
+    const main = document.createElement('div');
+    main.className = 'rem-main';
+
+    const title = document.createElement('div');
+    title.className = 'rem-title';
+    title.textContent = r.medicine_name + ' at ' + fmt12(r.time);
+    if (r.sms) {
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = 'SMS';
+      title.append(tag);
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'rem-meta';
+    meta.textContent = daysSummary(r.days) + (r.note ? ' · ' + r.note : '');
+
+    main.append(title, meta);
+
+    const del = document.createElement('button');
+    del.className = 'link';
+    del.type = 'button';
+    del.textContent = 'Remove';
+    del.onclick = () => removeReminder(r.id);
+
+    li.append(main, del);
+    ul.append(li);
+  }
+}
+
+async function loadReminders() {
+  const { ok, status, data } = await api('/api/reminders');
+  if (status === 401) return sessionExpired();
+  if (!ok) { show(data.error || 'Could not load reminders', false); return; }
+  reminders = data.reminders;
+  renderReminders();
+}
+
+$('remForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  clearMsg();
+
+  const days = [...$('remDays').querySelectorAll('input:checked')].map(cb => Number(cb.value));
+  if (days.length === 0) { show('Choose at least one day.', false); return; }
+
+  // asking for notification permission must happen inside a click/submit
+  if ('Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission().then(updateNotifButton);
+  }
+
+  $('remBtn').disabled = true;
+  const { ok, status, data } = await api('/api/reminders', 'POST', {
+    medicine_id: Number($('remMedicine').value),
+    time: $('remTime').value,
+    days,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    sms: $('remSms').checked,
+    note: $('remNote').value
+  });
+  $('remBtn').disabled = medicines.length === 0;
+  if (status === 401) return sessionExpired();
+  if (!ok) { show(data.error || 'Could not set reminder', false); return; }
+
+  $('remNote').value = '';
+  show('Reminder set.', true);
+  loadReminders();
+});
+
+async function removeReminder(id) {
+  clearMsg();
+  const { ok, status, data } = await api('/api/reminders?id=' + encodeURIComponent(id), 'DELETE');
+  if (status === 401) return sessionExpired();
+  if (!ok) { show(data.error || 'Could not remove reminder', false); return; }
+  loadReminders();
+}
+
+/* ---------- in-page alerts (work while this tab is open) ---------- */
+// Current weekday / date / HH:MM in a given IANA time zone.
+function nowIn(tz) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  }).formatToParts(new Date());
+  const get = type => parts.find(p => p.type === type).value;
+  return {
+    day: DAY_NAMES.indexOf(get('weekday')),
+    date: get('year') + '-' + get('month') + '-' + get('day'),
+    time: get('hour') + ':' + get('minute')
+  };
+}
+
+function addAlert(text) {
+  const box = document.createElement('div');
+  box.className = 'alert';
+  const span = document.createElement('span');
+  span.textContent = text;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.setAttribute('aria-label', 'Dismiss');
+  close.textContent = '×';
+  close.onclick = () => box.remove();
+  box.append(span, close);
+  $('alerts').append(box);
+}
+
+function fireReminder(r) {
+  const text = 'Time to take ' + r.medicine_name + (r.note ? ' — ' + r.note : '');
+  addAlert('💊 ' + text);
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try { new Notification('Medicine reminder', { body: text }); } catch (e) { /* ignore */ }
+  }
+}
+
+function checkReminders() {
+  for (const r of reminders) {
+    let n;
+    try { n = nowIn(r.timezone); } catch (e) { continue; }
+    if (!r.days.includes(n.day) || n.time !== r.time) continue;
+    const key = r.id + '|' + n.date + '|' + n.time;
+    if (firedKeys.has(key)) continue;
+    firedKeys.add(key);
+    fireReminder(r);
+  }
+}
+
+function startReminderTimer() {
+  stopReminderTimer();
+  checkReminders();
+  reminderTimer = setInterval(checkReminders, 15000);
+}
+
+function stopReminderTimer() {
+  if (reminderTimer) clearInterval(reminderTimer);
+  reminderTimer = null;
+}
+
+function updateNotifButton() {
+  const canAsk = 'Notification' in window && Notification.permission === 'default';
+  $('notifBtn').classList.toggle('hidden', !canAsk);
+}
+$('notifBtn').onclick = () => Notification.requestPermission().then(updateNotifButton);
+
+/* ---------- logout ---------- */
+$('logoutBtn').onclick = async () => {
+  await api('/api/logout', 'POST');
+  medicines = [];
+  reminders = [];
+  firedKeys.clear();
+  $('alerts').replaceChildren();
+  $('medList').replaceChildren();
+  $('remList').replaceChildren();
+  showAuth('login');
+  show('You have been logged out.', true);
+};
+
+/* ---------- on page load: already logged in? ---------- */
+(async () => {
+  const { ok, data } = await api('/api/me');
+  if (ok) showDashboard(data.mobile);
+  else showAuth('login');
+})();
+</script>
+</body>
+</html>
