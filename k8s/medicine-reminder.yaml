@@ -1,0 +1,78 @@
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: medicine-reminder
+  namespace: medicine-reminder
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: medicine-reminder
+  template:
+    metadata:
+      labels:
+        app: medicine-reminder
+    spec:
+      containers:
+        - name: medicine-reminder
+          image: thatavarthi403/medicine_reminder:latest
+          imagePullPolicy: Always
+
+          ports:
+            - containerPort: 8443
+
+          env:
+            - name: ADDR
+              value: ":8443"
+
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: medicine-app-secret
+                  key: DATABASE_URL
+
+            - name: OTP_HMAC_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: medicine-app-secret
+                  key: OTP_HMAC_SECRET
+
+            - name: SMS_PROVIDER
+              value: "log"
+
+          readinessProbe:
+            tcpSocket:
+              port: 8443
+            initialDelaySeconds: 10
+            periodSeconds: 10
+
+          livenessProbe:
+            tcpSocket:
+              port: 8443
+            initialDelaySeconds: 30
+            periodSeconds: 15
+
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: medicine-reminder-service
+  namespace: medicine-reminder
+spec:
+  selector:
+    app: medicine-reminder
+  ports:
+    - port: 80
+      targetPort: 8443
+      protocol: TCP
+  type: NodePort
+
