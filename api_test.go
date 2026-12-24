@@ -1082,3 +1082,152 @@ func TestScheduler_UsesEachRemindersOwnTimeZone(t *testing.T) {
 		t.Errorf("wrong reminder was sent: %q", msg)
 	}
 }
+
+// ======================================================================
+// User search
+// ======================================================================
+
+func TestSearchUser_RequiresLogin(t *testing.T) {
+	e := newEnv(t)
+	status, data := e.newClient().call("GET", "/api/users/search?mobile="+mobileA, nil)
+	e.expect(status, http.StatusUnauthorized, data)
+}
+
+func TestSearchUser_FindsRegisteredUserWithMinimalInfo(t *testing.T) {
+	e := newEnv(t)
+	e.register(e.newClient(), mobileB, goodPassword)
+	a := e.registerAndLogin(mobileA)
+
+	status, data := a.call("GET", "/api/users/search?mobile="+mobileB, nil)
+	e.expect(status, http.StatusOK, data)
+	if data["found"] != true {
+		t.Fatalf("expected found = true, got %v", data)
+	}
+
+	user, _ := data["user"].(map[string]any)
+	if user["mobile"] != "91******80" {
+		t.Errorf("mobile should be masked, got %v", user["mobile"])
+	}
+	if user["is_you"] != false {
+		t.Errorf("is_you = %v, want false", user["is_you"])
+	}
+	if s, _ := user["member_since"].(string); s == "" {
+		t.Error("member_since should be present")
+	}
+
+	// nothing sensitive may leak: only these three keys are allowed
+	if len(user) != 3 {
+		t.Errorf("user object should have exactly 3 fields, got %v", user)
+	}
+	for _, forbidden := range []string{"id", "password_hash", "password", "medicines", "reminders"} {
+		if _, exists := user[forbidden]; exists {
+			t.Errorf("response must not contain %q", forbidden)
+		}
+	}
+}
+
+func TestSearchUser_OwnNumberIsFlagged(t *testing.T) {
+	e := newEnv(t)
+	a := e.registerAndLogin(mobileA)
+
+	status, data := a.call("GET", "/api/users/search?mobile="+mobileA, nil)
+	e.expect(status, http.StatusOK, data)
+	user, _ := data["user"].(map[string]any)
+	if user["is_you"] != true {
+		t.Errorf("is_you = %v, want true", user["is_you"])
+	}
+}
+
+func TestSearchUser_NotFound(t *testing.T) {
+	e := newEnv(t)
+	a := e.registerAndLogin(mobileA)
+
+	status, data := a.call("GET", "/api/users/search?mobile="+mobileB, nil)
+	e.expect(status, http.StatusOK, data)
+	if data["found"] != false {
+		t.Errorf("expected found = false, got %v", data)
+	}
+	if _, has := data["user"]; has {
+		t.Error("no user object should be returned when nothing is found")
+	}
+}
+
+func TestSearchUser_AcceptsOtherNumberFormats(t *testing.T) {
+	e := newEnv(t)
+	e.register(e.newClient(), mobileB, goodPassword)
+	a := e.registerAndLogin(mobileA)
+
+	for _, q := range []string{"919123456780", "09123456780", "91234-56780"} {
+		status, data := a.call("GET", "/api/users/search?mobile="+q, nil)
+		e.expect(status, http.StatusOK, data)
+		if data["found"] != true {
+			t.Errorf("searching %q should find the user, got %v", q, data)
+		}
+	}
+}
+
+func TestSearchUser_IsExactMatchOnly(t *testing.T) {
+	e := newEnv(t)
+	e.register(e.newClient(), mobileB, goodPassword)
+	a := e.registerAndLogin(mobileA)
+
+	// partial numbers and wildcards are rejected, never matched
+	for _, q := range []string{"91234", "9123456%", "912345678_", "%"} {
+		status, data := a.call("GET", "/api/users/search?mobile="+q, nil)
+		if status != http.StatusBadRequest {
+			t.Errorf("%q: status = %d, want 400 (%v)", q, status, data)
+		}
+	}
+}
+
+func TestSearchUser_InvalidOrMissingMobile(t *testing.T) {
+	e := newEnv(t)
+	a := e.registerAndLogin(mobileA)
+
+	for _, path := range []string{"/api/users/search", "/api/users/search?mobile=", "/api/users/search?mobile=abc"} {
+		status, data := a.call("GET", path, nil)
+		if status != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400 (%v)", path, status, data)
+		}
+	}
+}
+
+func TestSearchUser_OnlyGetIsAllowed(t *testing.T) {
+	e := newEnv(t)
+	a := e.registerAndLogin(mobileA)
+
+	status, data := a.call("POST", "/api/users/search?mobile="+mobileB, map[string]string{})
+	e.expect(status, http.StatusMethodNotAllowed, data)
+}
+
+func TestSearchUser_IsRateLimited(t *testing.T) {
+	e := newEnv(t)
+	e.register(e.newClient(), mobileA, goodPassword)
+	_, token, _ := e.rawLogin(mobileA, goodPassword)
+
+	// same app and database, but a router whose search limiter allows only 2 requests
+	l := testLimiters()
+	l.Search = NewIPLimiter(time.Hour, 2)
+	limited := httptest.NewServer(e.app.routes(l))
+	defer limited.Close()
+
+	get := func() int {
+		req, _ := http.NewRequest("GET", limited.URL+"/api/users/search?mobile="+mobileB, nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+		resp, err := e.plain.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	for i := 1; i <= 2; i++ {
+		if got := get(); got != http.StatusOK {
+			t.Fatalf("search %d: status = %d, want 200", i, got)
+		}
+	}
+	if got := get(); got != http.StatusTooManyRequests {
+		t.Fatalf("3rd search: status = %d, want 429", got)
+	}
+}

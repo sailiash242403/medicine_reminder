@@ -69,7 +69,7 @@ var sixDigits = regexp.MustCompile(`\b[0-9]{6}\b`)
 // testLimiters returns limiters so generous they never trigger.
 func testLimiters() Limiters {
 	gen := func() *IPLimiter { return NewIPLimiter(time.Millisecond, 100000) }
-	return Limiters{OTP: gen(), Verify: gen(), Login: gen(), API: gen()}
+	return Limiters{OTP: gen(), Verify: gen(), Login: gen(), API: gen(), Search: gen()}
 }
 
 // newNoDBHandler builds the real router with a nil store. Only requests that
@@ -432,7 +432,7 @@ func TestRequireAuth_WithoutSession(t *testing.T) {
 	csrf := map[string]string{"X-Requested-With": "fetch"}
 
 	// GET without a cookie -> 401
-	for _, path := range []string{"/api/me", "/api/medicines", "/api/reminders"} {
+	for _, path := range []string{"/api/me", "/api/medicines", "/api/reminders", "/api/users/search?mobile=9876543210"} {
 		if rec := doRequest(h, "GET", path, "", nil); rec.Code != http.StatusUnauthorized {
 			t.Errorf("GET %s without login: got %d, want 401", path, rec.Code)
 		}
@@ -521,5 +521,18 @@ func TestSecurityHeaders(t *testing.T) {
 	rec = doRequest(securityHeaders(inner, true), "GET", "/", "", nil)
 	if rec.Header().Get("Strict-Transport-Security") == "" {
 		t.Error("HSTS should be sent when TLS is enabled")
+	}
+}
+
+func TestMaskMobile(t *testing.T) {
+	tests := map[string]string{
+		"9876543210": "98******10",
+		"9123456780": "91******80",
+		"123":        "123", // too short to mask
+	}
+	for in, want := range tests {
+		if got := maskMobile(in); got != want {
+			t.Errorf("maskMobile(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

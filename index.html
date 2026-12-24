@@ -98,6 +98,8 @@
     border: 1px solid var(--border); margin-left: 6px; color: var(--muted);
   }
 
+  #searchResult { color: var(--text); }
+
   /* in-page reminder alerts */
   #alerts {
     position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
@@ -205,6 +207,16 @@
     <h2>My reminders</h2>
     <div class="empty" id="remEmpty">No reminders yet.</div>
     <ul id="remList"></ul>
+
+    <hr>
+
+    <!-- Find a user -->
+    <h2>Find a user</h2>
+    <form class="addrow" id="searchForm">
+      <input id="searchMobile" type="tel" placeholder="Mobile number" autocomplete="off" required>
+      <button class="primary" id="searchBtn" type="submit">Search</button>
+    </form>
+    <div class="empty hidden" id="searchResult" aria-live="polite"></div>
   </div>
 
   <div id="msg"></div>
@@ -585,6 +597,34 @@ function updateNotifButton() {
 }
 $('notifBtn').onclick = () => Notification.requestPermission().then(updateNotifButton);
 
+/* ---------- search user ---------- */
+$('searchForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  clearMsg();
+  const box = $('searchResult');
+  $('searchBtn').disabled = true;
+  const { ok, status, data } = await api(
+    '/api/users/search?mobile=' + encodeURIComponent($('searchMobile').value));
+  $('searchBtn').disabled = false;
+
+  if (status === 401) return sessionExpired();
+  if (!ok) {
+    box.classList.add('hidden');
+    show(data.error || 'Search failed', false);
+    return;
+  }
+
+  box.classList.remove('hidden');
+  if (!data.found) {
+    box.textContent = 'No user is registered with that number.';
+    return;
+  }
+  const since = new Date(data.user.member_since).toLocaleDateString(
+    undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  box.textContent = (data.user.is_you ? 'That is your own number: ' : 'User found: ')
+    + data.user.mobile + ' \u00b7 member since ' + since;
+});
+
 /* ---------- logout ---------- */
 $('logoutBtn').onclick = async () => {
   await api('/api/logout', 'POST');
@@ -594,6 +634,8 @@ $('logoutBtn').onclick = async () => {
   $('alerts').replaceChildren();
   $('medList').replaceChildren();
   $('remList').replaceChildren();
+  $('searchResult').classList.add('hidden');
+  $('searchMobile').value = '';
   showAuth('login');
   show('You have been logged out.', true);
 };

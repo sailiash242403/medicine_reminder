@@ -232,7 +232,7 @@ func envOr(key, def string) string {
 
 // Limiters holds the per-IP rate limiters used by the routes.
 type Limiters struct {
-	OTP, Verify, Login, API *IPLimiter
+	OTP, Verify, Login, API, Search *IPLimiter
 }
 
 // routes wires every URL to its handler. Keeping this separate from main()
@@ -251,6 +251,7 @@ func (a *App) routes(l Limiters) *http.ServeMux {
 	mux.HandleFunc("/api/me", l.API.Middleware(a.requireAuth(a.me)))
 	mux.HandleFunc("/api/medicines", l.API.Middleware(a.requireAuth(a.medicines)))
 	mux.HandleFunc("/api/reminders", l.API.Middleware(a.requireAuth(a.reminders)))
+	mux.HandleFunc("/api/users/search", l.Search.Middleware(a.requireAuth(a.searchUser)))
 	return mux
 }
 
@@ -295,6 +296,7 @@ func main() {
 		Verify: NewIPLimiter(6*time.Second, 10),  // OTP guesses
 		Login:  NewIPLimiter(12*time.Second, 5),  // password guessing
 		API:    NewIPLimiter(time.Second, 30),    // everything else after login
+		Search: NewIPLimiter(6*time.Second, 10), // user lookups: burst 10, then 1 per 6s
 	})
 
 	// background job that sends the SMS reminders
