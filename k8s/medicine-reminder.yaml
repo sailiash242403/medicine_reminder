@@ -16,13 +16,31 @@ spec:
       # Application does not require Kubernetes API access
       automountServiceAccountToken: false
 
+      # Pod-level security
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+
       containers:
         - name: medicine-reminder
-          image: thatavarthi403/medicine_reminder:latest
-          imagePullPolicy: Always
+          image: thatavarthi403/medicine_reminder:18
+          imagePullPolicy: IfNotPresent
+
+          # Container-level security
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop:
+                - ALL
 
           ports:
             - containerPort: 8443
+              protocol: TCP
 
           env:
             - name: ADDR
