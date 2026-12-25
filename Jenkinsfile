@@ -1,5 +1,6 @@
-
+```groovy
 pipeline {
+
     agent any
 
     options {
@@ -13,6 +14,7 @@ pipeline {
     }
 
     stages {
+
         stage('Checkout') {
             steps {
                 git branch: 'main',
@@ -42,6 +44,30 @@ pipeline {
         stage('Go Vet') {
             steps {
                 sh 'go vet ./...'
+            }
+        }
+
+        // Trivy filesystem vulnerability and misconfiguration scan
+        stage('Trivy Filesystem Scan') {
+            steps {
+                sh '''
+                    mkdir -p reports
+
+                    echo "Scanning filesystem for vulnerabilities and misconfigurations..."
+
+                    trivy fs \
+                      --scanners vuln,misconfig \
+                      --exit-code 0 \
+                      --format json \
+                      --output reports/trivy-fs-report.json .
+
+                    echo "Scanning filesystem for secrets..."
+
+                    trivy fs \
+                      --scanners secret \
+                      --exit-code 0 \
+                      --format table .
+                '''
             }
         }
 
@@ -75,6 +101,22 @@ pipeline {
             }
         }
 
+        // Trivy container image vulnerability scan
+        stage('Trivy Docker Image Scan') {
+            steps {
+                sh '''
+                    echo "Scanning Docker image for vulnerabilities..."
+
+                    trivy image \
+                      --scanners vuln \
+                      --exit-code 0 \
+                      --format json \
+                      --output reports/trivy-image-report.json \
+                      ${IMAGE_NAME}:${BUILD_NUMBER}
+                '''
+            }
+        }
+
         stage('Docker Push') {
             steps {
                 withCredentials([
@@ -86,6 +128,7 @@ pipeline {
                 ]) {
                     sh '''
                         set +x
+
                         echo "$DOCKER_TOKEN" | docker login \
                           -u "$DOCKER_USER" --password-stdin
 
@@ -132,6 +175,12 @@ pipeline {
     }
 
     post {
+
+        always {
+            archiveArtifacts artifacts: 'reports/*.json',
+                             allowEmptyArchive: true
+        }
+
         success {
             echo 'Medicine Reminder CI/CD pipeline completed successfully!'
         }
@@ -141,3 +190,4 @@ pipeline {
         }
     }
 }
+```
