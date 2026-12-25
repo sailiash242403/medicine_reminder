@@ -1,5 +1,4 @@
 pipeline {
-
     agent any
 
     options {
@@ -46,13 +45,12 @@ pipeline {
             }
         }
 
-        // Trivy filesystem vulnerability and misconfiguration scan
         stage('Trivy Filesystem Scan') {
             steps {
                 sh '''
                     mkdir -p reports
 
-                    echo "Scanning filesystem for vulnerabilities and misconfigurations..."
+                    echo "Scanning dependencies and configuration..."
 
                     trivy fs \
                       --scanners vuln,misconfig \
@@ -60,7 +58,7 @@ pipeline {
                       --format json \
                       --output reports/trivy-fs-report.json .
 
-                    echo "Scanning filesystem for secrets..."
+                    echo "Scanning source code for secrets..."
 
                     trivy fs \
                       --scanners secret \
@@ -100,15 +98,15 @@ pipeline {
             }
         }
 
-        // Trivy container image vulnerability scan
         stage('Trivy Docker Image Scan') {
             steps {
                 sh '''
-                    echo "Scanning Docker image for vulnerabilities..."
+                    echo "Scanning Docker image for HIGH and CRITICAL vulnerabilities..."
 
                     trivy image \
                       --scanners vuln \
-                      --exit-code 0 \
+                      --severity HIGH,CRITICAL \
+                      --exit-code 1 \
                       --format json \
                       --output reports/trivy-image-report.json \
                       ${IMAGE_NAME}:${BUILD_NUMBER}
@@ -174,7 +172,6 @@ pipeline {
     }
 
     post {
-
         always {
             archiveArtifacts artifacts: 'reports/*.json',
                              allowEmptyArchive: true
