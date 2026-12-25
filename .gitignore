@@ -1,1 +1,8 @@
 jenkins-backups/
+
+# SonarQube and test coverage
+coverage.out
+.scannerwork/
+
+# Jenkins backups
+jenkins-backups/

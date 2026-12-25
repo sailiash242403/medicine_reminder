@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -12,7 +13,6 @@ pipeline {
     }
 
     stages {
-
         stage('Checkout') {
             steps {
                 git branch: 'main',
@@ -30,15 +30,38 @@ pipeline {
             }
         }
 
-        stage('Unit Tests') {
+        stage('Unit Tests and Coverage') {
             steps {
-                sh 'go test -v ./...'
+                sh '''
+                    go test -v -coverprofile=coverage.out ./...
+                    go tool cover -func=coverage.out
+                '''
             }
         }
 
         stage('Go Vet') {
             steps {
                 sh 'go vet ./...'
+            }
+        }
+
+        stage('SonarQube Analysis') {
+            steps {
+                script {
+                    def scannerHome = tool 'SonarScanner'
+
+                    withSonarQubeEnv('SonarQube') {
+                        sh "${scannerHome}/bin/sonar-scanner"
+                    }
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
             }
         }
 
@@ -86,7 +109,6 @@ pipeline {
                     sh '''
                         set -e
 
-                        
                         kubectl apply -f k8s/postgres.yaml
 
                         kubectl rollout status deployment/postgres \
