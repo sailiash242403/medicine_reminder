@@ -1,11 +1,11 @@
 
-FROM jenkins/jenkins:lts-jdk17
+FROM jenkins/jenkins:2.580.3-lts-jdk21
 
 USER root
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-    docker.io curl git ca-certificates tar && \
+    docker-cli curl git ca-certificates tar && \
     rm -rf /var/lib/apt/lists/*
 
 # Install Go 1.21.13
