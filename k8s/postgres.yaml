@@ -40,14 +40,30 @@ spec:
       labels:
         app: postgres
     spec:
-      # PostgreSQL does not need Kubernetes API access
       automountServiceAccountToken: false
+
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
 
       containers:
         - name: postgres
           image: postgres:16
           ports:
             - containerPort: 5432
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
 
           env:
             - name: POSTGRES_DB
@@ -73,6 +89,12 @@ spec:
           volumeMounts:
             - name: postgres-storage
               mountPath: /var/lib/postgresql/data
+            - name: postgres-run
+              mountPath: /var/run/postgresql
+            - name: postgres-tmp
+              mountPath: /tmp
+            - name: postgres-shm
+              mountPath: /dev/shm
 
           readinessProbe:
             exec:
@@ -96,3 +118,11 @@ spec:
         - name: postgres-storage
           persistentVolumeClaim:
             claimName: postgres-pvc
+        - name: postgres-run
+          emptyDir: {}
+        - name: postgres-tmp
+          emptyDir: {}
+        - name: postgres-shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 128Mi
