@@ -82,18 +82,3 @@ spec:
               cpu: 500m
               memory: 512Mi
               ephemeral-storage: 1Gi
-
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: medicine-reminder-service
-  namespace: medicine-reminder
-spec:
-  selector:
-    app: medicine-reminder
-  ports:
-    - port: 80
-      targetPort: 8443
-      protocol: TCP
-  type: NodePort

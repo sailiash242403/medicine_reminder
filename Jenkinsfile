@@ -1,4 +1,5 @@
 pipeline {
+
     agent any
 
     options {
@@ -149,10 +150,7 @@ pipeline {
                     sh '''
                         set -e
 
-                        kubectl apply -f k8s/postgres.yaml
-
-                        kubectl rollout status deployment/postgres \
-                          -n ${NAMESPACE} --timeout=180s
+                        echo "Deploying Medicine Reminder..."
 
                         kubectl apply -f k8s/medicine-reminder.yaml
 
@@ -161,10 +159,18 @@ pipeline {
                           -n ${NAMESPACE}
 
                         kubectl rollout status deployment/medicine-reminder \
-                          -n ${NAMESPACE} --timeout=180s
+                          -n ${NAMESPACE} \
+                          --timeout=180s
+
+                        echo "Checking application pods..."
 
                         kubectl get pods -n ${NAMESPACE}
+
+                        echo "Checking Kubernetes services..."
+
                         kubectl get svc -n ${NAMESPACE}
+
+                        echo "Deployment completed successfully."
                     '''
                 }
             }
@@ -172,6 +178,7 @@ pipeline {
     }
 
     post {
+
         always {
             archiveArtifacts artifacts: 'reports/*.json',
                              allowEmptyArchive: true
