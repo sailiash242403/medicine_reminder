@@ -1,5 +1,4 @@
 pipeline {
-
     agent any
 
     options {
@@ -10,10 +9,12 @@ pipeline {
     environment {
         IMAGE_NAME = 'thatavarthi403/medicine_reminder'
         NAMESPACE = 'medicine-reminder'
+        DEPLOYMENT = 'medicine-reminder'
+        CONTAINER_NAME = 'medicine-reminder'
+        SMOKE_TEST_URL = 'http://host.docker.internal:30763/'
     }
 
     stages {
-
         stage('Checkout') {
             steps {
                 git branch: 'main',
@@ -51,15 +52,11 @@ pipeline {
                 sh '''
                     mkdir -p reports
 
-                    echo "Scanning dependencies and configuration..."
-
                     trivy fs \
                       --scanners vuln,misconfig \
                       --exit-code 0 \
                       --format json \
                       --output reports/trivy-fs-report.json .
-
-                    echo "Scanning source code for secrets..."
 
                     trivy fs \
                       --scanners secret \
@@ -102,7 +99,7 @@ pipeline {
         stage('Trivy Docker Image Scan') {
             steps {
                 sh '''
-                    echo "Scanning Docker image for HIGH and CRITICAL vulnerabilities..."
+                    echo "Scanning Docker image..."
 
                     trivy image \
                       --scanners vuln \
@@ -139,46 +136,88 @@ pipeline {
             }
         }
 
-        stage('Deploy to Kubernetes') {
+        stage('Deploy and Smoke Test') {
             steps {
-                withCredentials([
-                    file(
-                        credentialsId: 'kubeconfig',
-                        variable: 'KUBECONFIG'
-                    )
-                ]) {
-                    sh '''
-                        set -e
+                script {
+                    withCredentials([
+                        file(
+                            credentialsId: 'kubeconfig',
+                            variable: 'KUBECONFIG'
+                        )
+                    ]) {
 
-                        echo "Deploying Medicine Reminder..."
+                        // Capture currently deployed image
+                        env.PREVIOUS_IMAGE = sh(
+                            script: '''
+                                kubectl get deployment ${DEPLOYMENT} \
+                                  -n ${NAMESPACE} \
+                                  -o jsonpath='{.spec.template.spec.containers[?(@.name=="medicine-reminder")].image}'
+                            ''',
+                            returnStdout: true
+                        ).trim()
 
-                        kubectl apply -f k8s/medicine-reminder.yaml
+                        if (!env.PREVIOUS_IMAGE) {
+                            error('Could not identify the previous deployment image. Aborting deployment.')
+                        }
 
-                        kubectl set image deployment/medicine-reminder \
-                          medicine-reminder=${IMAGE_NAME}:${BUILD_NUMBER} \
-                          -n ${NAMESPACE}
+                        echo "Previous image: ${env.PREVIOUS_IMAGE}"
 
-                        kubectl rollout status deployment/medicine-reminder \
-                          -n ${NAMESPACE} \
-                          --timeout=180s
+                        // Enable rollback only after capturing old image
+                        env.DEPLOYMENT_ATTEMPTED = 'true'
 
-                        echo "Checking application pods..."
+                        sh '''
+                            set -eu
 
-                        kubectl get pods -n ${NAMESPACE}
+                            echo "Applying deployment manifest..."
 
-                        echo "Checking Kubernetes services..."
+                            kubectl apply -f k8s/medicine-reminder.yaml
 
-                        kubectl get svc -n ${NAMESPACE}
+                            echo "Deploying image: ${IMAGE_NAME}:${BUILD_NUMBER}"
 
-                        echo "Deployment completed successfully."
-                    '''
+                            kubectl set image \
+                              deployment/${DEPLOYMENT} \
+                              ${CONTAINER_NAME}=${IMAGE_NAME}:${BUILD_NUMBER} \
+                              -n ${NAMESPACE}
+
+                            echo "Waiting for Kubernetes rollout..."
+
+                            kubectl rollout status \
+                              deployment/${DEPLOYMENT} \
+                              -n ${NAMESPACE} \
+                              --timeout=180s
+
+                            echo "Starting HTTP smoke test..."
+
+                            ATTEMPT=1
+                            MAX_ATTEMPTS=12
+
+                            while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
+
+                                if curl -fsS \
+                                  --max-time 10 \
+                                  "${SMOKE_TEST_URL}" \
+                                  -o /dev/null; then
+
+                                    echo "Smoke test passed: HTTP endpoint responded successfully."
+                                    exit 0
+                                fi
+
+                                echo "Smoke test attempt ${ATTEMPT} failed."
+
+                                ATTEMPT=$((ATTEMPT + 1))
+                                sleep 5
+                            done
+
+                            echo "Smoke test failed after all attempts."
+                            exit 1
+                        '''
+                    }
                 }
             }
         }
     }
 
     post {
-
         always {
             archiveArtifacts artifacts: 'reports/*.json',
                              allowEmptyArchive: true
@@ -189,7 +228,45 @@ pipeline {
         }
 
         failure {
-            echo 'Pipeline failed. Check the stage logs.'
+            echo 'Pipeline failed. Checking whether deployment rollback is required.'
+
+            script {
+                if (env.DEPLOYMENT_ATTEMPTED == 'true' &&
+                    env.PREVIOUS_IMAGE?.trim()) {
+
+                    withCredentials([
+                        file(
+                            credentialsId: 'kubeconfig',
+                            variable: 'KUBECONFIG'
+                        )
+                    ]) {
+                        echo "Restoring previous image: ${env.PREVIOUS_IMAGE}"
+
+                        sh '''
+                            set -eu
+
+                            kubectl set image \
+                              deployment/${DEPLOYMENT} \
+                              ${CONTAINER_NAME}="${PREVIOUS_IMAGE}" \
+                              -n ${NAMESPACE}
+
+                            kubectl rollout status \
+                              deployment/${DEPLOYMENT} \
+                              -n ${NAMESPACE} \
+                              --timeout=180s
+
+                            echo "Rollback completed."
+
+                            kubectl get deployment ${DEPLOYMENT} \
+                              -n ${NAMESPACE}
+
+                            kubectl get pods -n ${NAMESPACE}
+                        '''
+                    }
+                } else {
+                    echo 'No deployment rollback required.'
+                }
+            }
         }
     }
 }
