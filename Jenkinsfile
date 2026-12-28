@@ -172,7 +172,7 @@ pipeline {
 
                                 kubectl get deployment ${DEPLOYMENT} \
                                   -n ${NAMESPACE} \
-                                  -o jsonpath='{.spec.template.spec.containers[?(@.name=="medicine-reminder")].image}'
+                                  -o jsonpath='{.spec.template.spec.containers[0].image}'
                             ''',
                             returnStdout: true
                         ).trim()
@@ -186,7 +186,7 @@ pipeline {
                         echo "Previous image: ${env.PREVIOUS_IMAGE}"
                         echo "New image: ${IMAGE_NAME}:${BUILD_NUMBER}"
 
-                        // Enable rollback after successfully capturing old image.
+                        // Enable rollback only after capturing old image.
                         env.DEPLOYMENT_ATTEMPTED = 'true'
 
                         sh '''
@@ -298,7 +298,7 @@ pipeline {
                             RESTORED_IMAGE=$(kubectl get deployment \
                               ${DEPLOYMENT} \
                               -n ${NAMESPACE} \
-                              -o jsonpath='{.spec.template.spec.containers[?(@.name=="medicine-reminder")].image}')
+                              -o jsonpath='{.spec.template.spec.containers[0].image}')
 
                             echo "Expected image: ${PREVIOUS_IMAGE}"
                             echo "Restored image: ${RESTORED_IMAGE}"
