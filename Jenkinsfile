@@ -10,15 +10,22 @@ pipeline {
 
     environment {
         IMAGE_NAME = 'thatavarthi403/medicine_reminder'
+
         NAMESPACE = 'medicine-reminder'
         DEPLOYMENT = 'medicine-reminder'
         CONTAINER_NAME = 'medicine-reminder'
+
         SMOKE_TEST_URL = 'http://host.docker.internal:30763/'
+
         DEPLOYMENT_ATTEMPTED = 'false'
         PREVIOUS_IMAGE = ''
     }
 
     stages {
+
+        // --------------------------------------------------
+        // 1. CHECKOUT
+        // --------------------------------------------------
 
         stage('Checkout') {
             steps {
@@ -27,10 +34,15 @@ pipeline {
             }
         }
 
+        // --------------------------------------------------
+        // 2. GO DEPENDENCIES
+        // --------------------------------------------------
+
         stage('Go Dependencies') {
             steps {
                 sh '''
                     set -eu
+
                     go version
                     go mod download
                     go mod verify
@@ -38,24 +50,34 @@ pipeline {
             }
         }
 
+        // --------------------------------------------------
+        // 3. UNIT TESTS
+        // --------------------------------------------------
+
         stage('Unit Tests and Coverage') {
             steps {
                 sh '''
                     set -eu
+
                     go test -v -coverprofile=coverage.out ./...
                     go tool cover -func=coverage.out
                 '''
             }
         }
 
+        // --------------------------------------------------
+        // 4. GO VET
+        // --------------------------------------------------
+
         stage('Go Vet') {
             steps {
-                sh '''
-                    set -eu
-                    go vet ./...
-                '''
+                sh 'go vet ./...'
             }
         }
+
+        // --------------------------------------------------
+        // 5. TRIVY FILESYSTEM SCAN
+        // --------------------------------------------------
 
         stage('Trivy Filesystem Scan') {
             steps {
@@ -66,29 +88,39 @@ pipeline {
 
                     trivy fs \
                       --scanners vuln,misconfig \
-                      --exit-code 0 \
                       --format json \
-                      --output reports/trivy-fs-report.json .
+                      --output reports/filesystem-scan.json \
+                      .
 
                     trivy fs \
                       --scanners secret \
-                      --exit-code 0 \
-                      --format table .
+                      --format table \
+                      .
                 '''
             }
         }
 
+        // --------------------------------------------------
+        // 6. SONARQUBE ANALYSIS
+        // --------------------------------------------------
+
         stage('SonarQube Analysis') {
             steps {
-                script {
-                    def scannerHome = tool 'SonarScanner'
+                withSonarQubeEnv('SonarQube') {
+                    script {
+                        def scanner = tool 'SonarScanner'
 
-                    withSonarQubeEnv('SonarQube') {
-                        sh "${scannerHome}/bin/sonar-scanner"
+                        sh """
+                            ${scanner}/bin/sonar-scanner
+                        """
                     }
                 }
             }
         }
+
+        // --------------------------------------------------
+        // 7. QUALITY GATE
+        // --------------------------------------------------
 
         stage('Quality Gate') {
             steps {
@@ -98,6 +130,10 @@ pipeline {
             }
         }
 
+        // --------------------------------------------------
+        // 8. DOCKER BUILD
+        // --------------------------------------------------
+
         stage('Docker Build') {
             steps {
                 sh '''
@@ -105,28 +141,36 @@ pipeline {
 
                     docker build \
                       -t ${IMAGE_NAME}:${BUILD_NUMBER} \
-                      -t ${IMAGE_NAME}:latest .
+                      -t ${IMAGE_NAME}:latest \
+                      .
                 '''
             }
         }
+
+        // --------------------------------------------------
+        // 9. TRIVY IMAGE SCAN
+        // --------------------------------------------------
 
         stage('Trivy Docker Image Scan') {
             steps {
                 sh '''
                     set -eu
 
-                    echo "Scanning Docker image..."
+                    mkdir -p reports
 
                     trivy image \
-                      --scanners vuln \
                       --severity HIGH,CRITICAL \
                       --exit-code 1 \
                       --format json \
-                      --output reports/trivy-image-report.json \
+                      --output reports/image-scan.json \
                       ${IMAGE_NAME}:${BUILD_NUMBER}
                 '''
             }
         }
+
+        // --------------------------------------------------
+        // 10. DOCKER HUB PUSH
+        // --------------------------------------------------
 
         stage('Docker Push') {
             steps {
@@ -134,14 +178,13 @@ pipeline {
                     usernamePassword(
                         credentialsId: 'dockerhub-creds',
                         usernameVariable: 'DOCKER_USER',
-                        passwordVariable: 'DOCKER_TOKEN'
+                        passwordVariable: 'DOCKER_PASS'
                     )
                 ]) {
                     sh '''
                         set -eu
-                        set +x
 
-                        echo "$DOCKER_TOKEN" | docker login \
+                        echo "$DOCKER_PASS" | docker login \
                           -u "$DOCKER_USER" \
                           --password-stdin
 
@@ -154,17 +197,38 @@ pipeline {
             }
         }
 
+        // --------------------------------------------------
+        // 11. KUBERNETES DEPLOYMENT AND SMOKE TEST
+        // --------------------------------------------------
+
         stage('Deploy and Smoke Test') {
             steps {
-                script {
-                    withCredentials([
-                        file(
-                            credentialsId: 'kubeconfig',
-                            variable: 'KUBECONFIG'
-                        )
-                    ]) {
+                withCredentials([
+                    file(
+                        credentialsId: 'kubeconfig',
+                        variable: 'KUBECONFIG'
+                    )
+                ]) {
+                    script {
 
-                        echo "Capturing currently deployed image..."
+                        echo 'Checking Kubernetes context...'
+
+                        sh '''
+                            set -eu
+
+                            kubectl config current-context
+
+                            echo "Checking application Deployment..."
+
+                            kubectl get deployment ${DEPLOYMENT} \
+                              -n ${NAMESPACE}
+                        '''
+
+                        // ----------------------------------
+                        // CAPTURE PREVIOUSLY DEPLOYED IMAGE
+                        // ----------------------------------
+
+                        echo 'Capturing currently deployed image...'
 
                         env.PREVIOUS_IMAGE = sh(
                             script: '''
@@ -172,10 +236,17 @@ pipeline {
 
                                 kubectl get deployment ${DEPLOYMENT} \
                                   -n ${NAMESPACE} \
-                                  -o jsonpath='{.spec.template.spec.containers[0].image}'
+                                  -o json |
+                                jq -er --arg container "${CONTAINER_NAME}" '
+                                  .spec.template.spec.containers[]
+                                  | select(.name == $container)
+                                  | .image
+                                '
                             ''',
                             returnStdout: true
                         ).trim()
+
+                        echo "Previous deployed image: ${env.PREVIOUS_IMAGE}"
 
                         if (!env.PREVIOUS_IMAGE) {
                             error(
@@ -183,57 +254,57 @@ pipeline {
                             )
                         }
 
-                        echo "Previous image: ${env.PREVIOUS_IMAGE}"
-                        echo "New image: ${IMAGE_NAME}:${BUILD_NUMBER}"
-
-                        // Enable rollback only after capturing old image.
+                        // Set only after successful image capture.
                         env.DEPLOYMENT_ATTEMPTED = 'true'
+
+                        // ----------------------------------
+                        // APPLY AND UPDATE DEPLOYMENT
+                        // ----------------------------------
+
+                        echo "Deploying ${IMAGE_NAME}:${BUILD_NUMBER}"
 
                         sh '''
                             set -eu
 
-                            echo "Applying Kubernetes deployment manifest..."
-
                             kubectl apply \
                               -f k8s/medicine-reminder.yaml
-
-                            echo "Deploying new application image..."
 
                             kubectl set image \
                               deployment/${DEPLOYMENT} \
                               ${CONTAINER_NAME}=${IMAGE_NAME}:${BUILD_NUMBER} \
                               -n ${NAMESPACE}
 
-                            echo "Waiting for deployment rollout..."
-
                             kubectl rollout status \
                               deployment/${DEPLOYMENT} \
                               -n ${NAMESPACE} \
                               --timeout=180s
+                        '''
 
-                            echo "Starting application HTTP smoke test..."
+                        // ----------------------------------
+                        // SMOKE TEST
+                        // ----------------------------------
 
-                            ATTEMPT=1
-                            MAX_ATTEMPTS=12
+                        echo 'Running application smoke test...'
 
-                            while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
+                        sh '''
+                            set -eu
+
+                            for i in $(seq 1 12); do
 
                                 if curl -fsS \
-                                  --max-time 10 \
+                                  --max-time 5 \
                                   "${SMOKE_TEST_URL}" \
                                   -o /dev/null; then
 
-                                    echo "Application smoke test passed."
+                                    echo "Smoke test passed."
                                     exit 0
                                 fi
 
-                                echo "Smoke test attempt ${ATTEMPT} failed."
-
-                                ATTEMPT=$((ATTEMPT + 1))
+                                echo "Smoke test attempt ${i}/12 failed."
                                 sleep 5
                             done
 
-                            echo "Application smoke test failed."
+                            echo "Smoke test failed."
                             exit 1
                         '''
                     }
@@ -242,30 +313,37 @@ pipeline {
         }
     }
 
+    // ------------------------------------------------------
+    // POST ACTIONS
+    // ------------------------------------------------------
+
     post {
 
         always {
-            archiveArtifacts artifacts: 'reports/*.json',
-                             allowEmptyArchive: true
+            archiveArtifacts(
+                artifacts: 'reports/*.json',
+                allowEmptyArchive: true
+            )
         }
 
         success {
-            echo '''
-            Medicine Reminder CI/CD pipeline completed successfully.
-            New application image deployed and smoke test passed.
-            '''
+            echo 'Production CI/CD pipeline completed successfully.'
         }
 
         unsuccessful {
-            echo '''
-            Pipeline unsuccessful.
-            Checking whether automatic deployment rollback is required.
-            '''
-
             script {
 
-                if (env.DEPLOYMENT_ATTEMPTED == 'true' &&
-                    env.PREVIOUS_IMAGE?.trim()) {
+                // ------------------------------------------
+                // AUTOMATIC ROLLBACK
+                // ------------------------------------------
+
+                if (
+                    env.DEPLOYMENT_ATTEMPTED == 'true' &&
+                    env.PREVIOUS_IMAGE?.trim()
+                ) {
+
+                    echo 'Deployment unsuccessful.'
+                    echo "Rolling back to: ${env.PREVIOUS_IMAGE}"
 
                     withCredentials([
                         file(
@@ -274,16 +352,14 @@ pipeline {
                         )
                     ]) {
 
-                        echo "Rolling back to: ${env.PREVIOUS_IMAGE}"
-
                         sh '''
                             set -eu
 
-                            echo "Restoring previous application image..."
+                            echo "Restoring previous image..."
 
                             kubectl set image \
                               deployment/${DEPLOYMENT} \
-                              ${CONTAINER_NAME}="${PREVIOUS_IMAGE}" \
+                              ${CONTAINER_NAME}=${PREVIOUS_IMAGE} \
                               -n ${NAMESPACE}
 
                             echo "Waiting for rollback rollout..."
@@ -295,25 +371,26 @@ pipeline {
 
                             echo "Verifying restored image..."
 
-                            RESTORED_IMAGE=$(kubectl get deployment \
-                              ${DEPLOYMENT} \
+                            ACTUAL_IMAGE=$(kubectl get deployment ${DEPLOYMENT} \
                               -n ${NAMESPACE} \
-                              -o jsonpath='{.spec.template.spec.containers[0].image}')
+                              -o json |
+                              jq -er --arg container "${CONTAINER_NAME}" '
+                                .spec.template.spec.containers[]
+                                | select(.name == $container)
+                                | .image
+                              ')
 
                             echo "Expected image: ${PREVIOUS_IMAGE}"
-                            echo "Restored image: ${RESTORED_IMAGE}"
+                            echo "Actual image: ${ACTUAL_IMAGE}"
 
-                            test "$RESTORED_IMAGE" = "$PREVIOUS_IMAGE"
+                            test "$ACTUAL_IMAGE" = "$PREVIOUS_IMAGE"
 
                             echo "Checking application after rollback..."
 
-                            ATTEMPT=1
-                            MAX_ATTEMPTS=12
-
-                            while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
+                            for i in $(seq 1 12); do
 
                                 if curl -fsS \
-                                  --max-time 10 \
+                                  --max-time 5 \
                                   "${SMOKE_TEST_URL}" \
                                   -o /dev/null; then
 
@@ -321,35 +398,27 @@ pipeline {
                                     break
                                 fi
 
-                                echo "Rollback smoke test attempt ${ATTEMPT} failed."
+                                if [ "$i" -eq 12 ]; then
+                                    echo "Rollback smoke test failed."
+                                    exit 1
+                                fi
 
-                                ATTEMPT=$((ATTEMPT + 1))
                                 sleep 5
                             done
 
-                            if [ "$ATTEMPT" -gt "$MAX_ATTEMPTS" ]; then
-                                echo "Rollback smoke test failed."
-                                exit 1
-                            fi
-
-                            echo "Final deployment status:"
-
-                            kubectl get deployment \
-                              ${DEPLOYMENT} \
+                            echo "Final Deployment status:"
+                            kubectl get deployment ${DEPLOYMENT} \
                               -n ${NAMESPACE}
 
-                            kubectl get pods \
-                              -n ${NAMESPACE}
-
-                            echo "Automatic rollback verification completed."
+                            echo "Final Pod status:"
+                            kubectl get pods -n ${NAMESPACE}
                         '''
                     }
 
                 } else {
-                    echo '''
-                    No deployment rollback required.
-                    Deployment was not attempted or previous image was unavailable.
-                    '''
+
+                    echo 'No deployment rollback required.'
+                    echo 'Deployment was not attempted or previous image was not captured.'
                 }
             }
         }
