@@ -50,6 +50,82 @@ pipeline {
             }
         }
 
+        
+        
+        // --------------------------------------------------
+        // DATABASE INTEGRATION TESTS
+        // --------------------------------------------------
+
+        stage('Database Integration Tests') {
+            steps {
+                sh '''
+                    set -eu
+
+                    DB_CONTAINER="medicine-reminder-test-db-${BUILD_NUMBER}"
+
+                    cleanup() {
+                        docker rm -f "$DB_CONTAINER" >/dev/null 2>&1 || true
+                    }
+
+                    trap cleanup EXIT
+
+                    echo "Starting isolated PostgreSQL 16..."
+
+                    docker run -d \
+                      --name "$DB_CONTAINER" \
+                      --network ci-net \
+                      -e POSTGRES_USER=app \
+                      -e POSTGRES_PASSWORD=app_password \
+                      -e POSTGRES_DB=registerdb_test \
+                      --health-cmd="pg_isready -U app -d registerdb_test" \
+                      --health-interval=2s \
+                      --health-timeout=3s \
+                      --health-retries=30 \
+                      postgres:16
+
+                    echo "Waiting for PostgreSQL health check..."
+
+                    READY=0
+
+                    for i in $(seq 1 30); do
+                        STATUS=$(docker inspect \
+                          --format '{{.State.Health.Status}}' \
+                          "$DB_CONTAINER")
+
+                        echo "PostgreSQL health: $STATUS"
+
+                        if [ "$STATUS" = "healthy" ]; then
+                            READY=1
+                            break
+                        fi
+
+                        if [ "$STATUS" = "unhealthy" ]; then
+                            docker logs "$DB_CONTAINER"
+                            exit 1
+                        fi
+
+                        sleep 2
+                    done
+
+                    if [ "$READY" -ne 1 ]; then
+                        echo "PostgreSQL readiness timeout."
+                        docker logs "$DB_CONTAINER"
+                        exit 1
+                    fi
+
+                    export TEST_DATABASE_URL="postgres://app:app_password@${DB_CONTAINER}:5432/registerdb_test?sslmode=disable"
+
+                    echo "Running database integration tests..."
+
+                    go test -v ./...
+
+                    echo "Database integration tests passed."
+                '''
+            }
+        }
+
+
+        
         // --------------------------------------------------
         // 3. UNIT TESTS
         // --------------------------------------------------
