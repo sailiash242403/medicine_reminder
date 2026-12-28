@@ -198,7 +198,46 @@ pipeline {
         }
 
         // --------------------------------------------------
-        // 11. KUBERNETES DEPLOYMENT AND SMOKE TEST
+        // 11. DEBUG DEPLOYMENT IMAGE
+        // --------------------------------------------------
+
+        stage('Debug Deployment Image') {
+            steps {
+                withCredentials([
+                    file(
+                        credentialsId: 'kubeconfig',
+                        variable: 'KUBECONFIG'
+                    )
+                ]) {
+                    sh '''
+                        set -eux
+
+                        echo "Current Kubernetes context:"
+                        kubectl config current-context
+
+                        echo "Deployment container names and images:"
+
+                        kubectl get deployment medicine-reminder \
+                          -n medicine-reminder \
+                          -o jsonpath='{.spec.template.spec.containers[*].name}{"\\n"}{.spec.template.spec.containers[*].image}{"\\n"}'
+
+                        echo "Extracting image using jq:"
+
+                        kubectl get deployment medicine-reminder \
+                          -n medicine-reminder \
+                          -o json |
+                        jq -er --arg container "medicine-reminder" '
+                          .spec.template.spec.containers[]
+                          | select(.name == $container)
+                          | .image
+                        '
+                    '''
+                }
+            }
+        }
+
+        // --------------------------------------------------
+        // 12. KUBERNETES DEPLOYMENT AND SMOKE TEST
         // --------------------------------------------------
 
         stage('Deploy and Smoke Test') {
@@ -230,29 +269,33 @@ pipeline {
 
                         echo 'Capturing currently deployed image...'
 
-                        env.PREVIOUS_IMAGE = sh(
+                        def previousImage = sh(
                             script: '''
                                 set -eu
 
-                                kubectl get deployment ${DEPLOYMENT} \
-                                  -n ${NAMESPACE} \
-                                  -o json |
-                                jq -er --arg container "${CONTAINER_NAME}" '
-                                  .spec.template.spec.containers[]
-                                  | select(.name == $container)
-                                  | .image
-                                '
+                                IMAGE=$(kubectl get deployment "${DEPLOYMENT}" \
+                                  -n "${NAMESPACE}" \
+                                  -o jsonpath="{.spec.template.spec.containers[?(@.name==\\"${CONTAINER_NAME}\\")].image}")
+
+                                echo "Image retrieved from Kubernetes: ${IMAGE}" >&2
+
+                                if [ -z "$IMAGE" ] || [ "$IMAGE" = "null" ]; then
+                                    echo "ERROR: Previous deployed image is empty." >&2
+                                    exit 1
+                                fi
+
+                                printf '%s' "$IMAGE"
                             ''',
                             returnStdout: true
                         ).trim()
 
-                        echo "Previous deployed image: ${env.PREVIOUS_IMAGE}"
+                        echo "Previous deployed image captured: ${previousImage}"
 
-                        if (!env.PREVIOUS_IMAGE) {
-                            error(
-                                'Previous image not found. Deployment aborted.'
-                            )
+                        if (!previousImage || previousImage == 'null') {
+                            error('Previous image not found. Deployment aborted.')
                         }
+
+                        env.PREVIOUS_IMAGE = previousImage
 
                         // Set only after successful image capture.
                         env.DEPLOYMENT_ATTEMPTED = 'true'
