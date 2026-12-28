@@ -53,7 +53,7 @@ pipeline {
         
         
         // --------------------------------------------------
-        // DATABASE INTEGRATION TESTS
+        // 3. DATABASE INTEGRATION TESTS
         // --------------------------------------------------
 
         stage('Database Integration Tests') {
@@ -127,7 +127,7 @@ pipeline {
 
         
         // --------------------------------------------------
-        // 3. UNIT TESTS
+        // 4. UNIT TESTS
         // --------------------------------------------------
 
         stage('Unit Tests and Coverage') {
@@ -142,7 +142,7 @@ pipeline {
         }
 
         // --------------------------------------------------
-        // 4. GO VET
+        // 5. GO VET
         // --------------------------------------------------
 
         stage('Go Vet') {
@@ -152,7 +152,7 @@ pipeline {
         }
 
         // --------------------------------------------------
-        // 5. TRIVY FILESYSTEM SCAN
+        // 6. TRIVY FILESYSTEM SCAN
         // --------------------------------------------------
 
         stage('Trivy Filesystem Scan') {
@@ -177,7 +177,7 @@ pipeline {
         }
 
         // --------------------------------------------------
-        // 6. SONARQUBE ANALYSIS
+        // 7. SONARQUBE ANALYSIS
         // --------------------------------------------------
 
         stage('SonarQube Analysis') {
@@ -195,7 +195,7 @@ pipeline {
         }
 
         // --------------------------------------------------
-        // 7. QUALITY GATE
+        // 8. QUALITY GATE
         // --------------------------------------------------
 
         stage('Quality Gate') {
@@ -207,7 +207,7 @@ pipeline {
         }
 
         // --------------------------------------------------
-        // 8. DOCKER BUILD
+        // 9. DOCKER BUILD
         // --------------------------------------------------
 
         stage('Docker Build') {
@@ -224,7 +224,7 @@ pipeline {
         }
 
         // --------------------------------------------------
-        // 9. TRIVY IMAGE SCAN
+        // 10. TRIVY IMAGE SCAN
         // --------------------------------------------------
 
         stage('Trivy Docker Image Scan') {
@@ -245,7 +245,7 @@ pipeline {
         }
 
         // --------------------------------------------------
-        // 10. DOCKER HUB PUSH
+        // 11. DOCKER HUB PUSH
         // --------------------------------------------------
 
         stage('Docker Push') {
@@ -274,7 +274,7 @@ pipeline {
         }
 
         // --------------------------------------------------
-        // 11. DEBUG DEPLOYMENT IMAGE
+        // 12. DEBUG DEPLOYMENT IMAGE
         // --------------------------------------------------
 
         stage('Debug Deployment Image') {
@@ -313,7 +313,7 @@ pipeline {
         }
 
         // --------------------------------------------------
-        // 12. KUBERNETES DEPLOYMENT AND SMOKE TEST
+        // 13. KUBERNETES DEPLOYMENT AND SMOKE TEST
         // --------------------------------------------------
 
         stage('Deploy and Smoke Test') {
